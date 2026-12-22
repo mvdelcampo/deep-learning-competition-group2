@@ -1,0 +1,57 @@
+"""Lanzar un experimento completo y apuntarlo en results/results_<author>.csv."""
+from datetime import datetime
+
+import pandas as pd
+import torch
+
+from src.config import MODELS_DIR, RESULTS_DIR, set_seed
+from src.data import load_data, normalization_stats, normalize, train_val_split
+from src.metrics import all_metrics
+from src.models import MLP
+from src.train import fit, predict_proba
+
+
+def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
+                   lr=1e-3, weight_decay=0.0, batch_size=32,
+                   epochs=200, patience=20, val_per_class=1, seed=0):
+    """Entrena un MLP con esta configuración y guarda:
+      - los pesos en models/<name>.pt
+      - una fila con la configuración y las métricas en results/results_<author>.csv
+    Devuelve (model, history, val_metrics).
+    """
+    set_seed(seed)
+
+    # 1. Datos
+    X, y, _ = load_data()
+    X_tr, y_tr, X_val, y_val = train_val_split(X, y, val_per_class, seed)
+    mean, std = normalization_stats(X_tr)
+    X_tr, X_val = normalize(X_tr, mean, std), normalize(X_val, mean, std)
+
+    # 2. Modelo y entrenamiento
+    model = MLP(hidden_sizes, dropout)
+    history, best_epoch = fit(model, X_tr, y_tr, X_val, y_val,
+                              lr, weight_decay, batch_size, epochs, patience)
+
+    # 3. Métricas en validación con los mejores pesos
+    val_metrics = all_metrics(predict_proba(model, X_val), y_val)
+
+    # 4. Guardar el modelo (con la normalización, que hace falta para exportar)
+    MODELS_DIR.mkdir(exist_ok=True)
+    torch.save({"state_dict": model.state_dict(),
+                "hidden_sizes": hidden_sizes, "dropout": dropout,
+                "mean": mean, "std": std},
+               MODELS_DIR / f"{name}.pt")
+
+    # 5. Apuntar el experimento en el CSV de esta persona
+    row = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), "name": name,
+           "hidden_sizes": str(hidden_sizes), "dropout": dropout, "lr": lr,
+           "weight_decay": weight_decay, "batch_size": batch_size,
+           "val_per_class": val_per_class, "seed": seed, "best_epoch": best_epoch,
+           **{f"val_{k}": round(v, 4) for k, v in val_metrics.items()}}
+    RESULTS_DIR.mkdir(exist_ok=True)
+    csv_path = RESULTS_DIR / f"results_{author}.csv"
+    pd.DataFrame([row]).to_csv(csv_path, mode="a", index=False, header=not csv_path.exists())
+
+    print(f"[{name}] best epoch {best_epoch} | " +
+          " | ".join(f"{k} {v:.3f}" for k, v in val_metrics.items()))
+    return model, history, val_metrics

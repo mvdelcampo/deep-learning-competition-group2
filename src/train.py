@@ -1,0 +1,63 @@
+"""Entrenamiento: una época, predicción y bucle completo con early stopping."""
+import copy
+
+import torch
+from torch import nn
+
+from src.data import make_loader
+from src.metrics import all_metrics
+
+
+def train_one_epoch(model, loader, loss_fn, optimizer):
+    """Una pasada por todos los datos de train. Devuelve la pérdida media."""
+    model.train()                       # activa dropout
+    total_loss = 0.0
+    for xb, yb in loader:
+        optimizer.zero_grad()
+        loss = loss_fn(model(xb), yb)
+        loss.backward()
+        optimizer.step()
+        total_loss += loss.item() * len(xb)
+    return total_loss / len(loader.dataset)
+
+
+def predict_proba(model, X):
+    """Probabilidades (n, 40) para un array X ya normalizado."""
+    model.eval()                        # desactiva dropout
+    with torch.no_grad():
+        logits = model(torch.tensor(X))
+        return torch.softmax(logits, dim=1).numpy()
+
+
+def fit(model, X_tr, y_tr, X_val, y_val,
+        lr=1e-3, weight_decay=0.0, batch_size=32, epochs=200, patience=20):
+    """Entrena con Adam y CrossEntropyLoss.
+
+    Early stopping: nos quedamos con los pesos de la época con menor M2 en
+    validación y paramos si pasan `patience` épocas sin mejorar.
+
+    Devuelve el historial: una lista con un diccionario por época.
+    """
+    loader = make_loader(X_tr, y_tr, batch_size, shuffle=True)
+    loss_fn = nn.CrossEntropyLoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+
+    history = []
+    best_m2 = float("inf")
+    best_state = None
+    best_epoch = 0
+
+    for epoch in range(epochs):
+        train_loss = train_one_epoch(model, loader, loss_fn, optimizer)
+        val = all_metrics(predict_proba(model, X_val), y_val)
+        history.append({"epoch": epoch, "train_loss": train_loss, **{f"val_{k}": v for k, v in val.items()}})
+
+        if val["M2"] < best_m2:
+            best_m2 = val["M2"]
+            best_state = copy.deepcopy(model.state_dict())
+            best_epoch = epoch
+        elif epoch - best_epoch >= patience:
+            break
+
+    model.load_state_dict(best_state)   # volvemos a los mejores pesos
+    return history, best_epoch
