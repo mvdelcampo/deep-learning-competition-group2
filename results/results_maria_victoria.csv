@@ -1,0 +1,2 @@
+date,name,hidden_sizes,dropout,lr,weight_decay,batch_size,val_per_class,seed,best_epoch,val_acc,val_top3,val_M1,val_M2
+2026-12-26 11:15,baseline,"(256,)",0.3,0.001,0.0,32,1,0,81,0.95,1.0,0.965,0.1029
