@@ -30,7 +30,8 @@ def predict_proba(model, X):
 
 
 def fit(model, X_tr, y_tr, X_val, y_val,
-        lr=1e-3, weight_decay=0.0, batch_size=32, epochs=200, patience=20):
+        lr=1e-3, weight_decay=0.0, batch_size=32, epochs=200, patience=20,
+        warmup_epochs=0, decay_epoch=None, decay_gamma=0.1):
     """Entrena con Adam y CrossEntropyLoss.
 
     Early stopping: nos quedamos con los pesos de la época con menor M2 en
@@ -42,6 +43,15 @@ def fit(model, X_tr, y_tr, X_val, y_val,
     loss_fn = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
 
+    # Learning rate scheduler (opcional): se puede usar uno, otro o los dos
+    schedulers = []
+    if warmup_epochs > 0:      # warm-up: empieza en lr*0.1 y sube hasta lr en `warmup_epochs` épocas
+        schedulers.append(torch.optim.lr_scheduler.LinearLR(
+            optimizer, start_factor=0.1, total_iters=warmup_epochs))
+    if decay_epoch:            # decay: en la época `decay_epoch` el lr se multiplica por `decay_gamma`
+        schedulers.append(torch.optim.lr_scheduler.MultiStepLR(
+            optimizer, milestones=[decay_epoch], gamma=decay_gamma))
+
     history = []
     best_m2 = float("inf")
     best_state = None
@@ -49,6 +59,10 @@ def fit(model, X_tr, y_tr, X_val, y_val,
 
     for epoch in range(epochs):
         train_loss = train_one_epoch(model, loader, loss_fn, optimizer)
+        
+        for scheduler in schedulers:   # una vez por época
+            scheduler.step()
+
         val = all_metrics(predict_proba(model, X_val), y_val)
         history.append({"epoch": epoch, "train_loss": train_loss, **{f"val_{k}": v for k, v in val.items()}})
 
