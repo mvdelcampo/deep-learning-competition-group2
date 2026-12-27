@@ -14,7 +14,8 @@ from src.train import fit, predict_proba
 def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
                    lr=1e-3, weight_decay=0.0, batch_size=32,
                    epochs=200, patience=20, val_per_class=1, seed=0,
-                   warmup_epochs=0, decay_epoch=None, decay_gamma=0.1):
+                   warmup_epochs=0, decay_epoch=None, decay_gamma=0.1,
+                   aug=None):
     """Entrena un MLP con esta configuración y guarda:
       - los pesos en models/<name>.pt
       - una fila con la configuración y las métricas en results/results_<author>.csv
@@ -34,7 +35,8 @@ def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
                               lr=lr, weight_decay=weight_decay, batch_size=batch_size,
                               epochs=epochs, patience=patience,
                               warmup_epochs=warmup_epochs, decay_epoch=decay_epoch,
-                              decay_gamma=decay_gamma)
+                              decay_gamma=decay_gamma,
+                              aug=aug, mean=mean, std=std)
 
     # 3. Métricas en validación con los mejores pesos
     val_metrics = all_metrics(predict_proba(model, X_val), y_val)
@@ -52,6 +54,7 @@ def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
            "weight_decay": weight_decay, "batch_size": batch_size,
            "val_per_class": val_per_class, "seed": seed, "best_epoch": best_epoch,
             "warmup_epochs": warmup_epochs, "decay_epoch": decay_epoch, "decay_gamma": decay_gamma,
+            "aug": str(aug),
            **{f"val_{k}": round(v, 4) for k, v in val_metrics.items()}}
     RESULTS_DIR.mkdir(exist_ok=True)
     csv_path = RESULTS_DIR / f"results_{author}.csv"

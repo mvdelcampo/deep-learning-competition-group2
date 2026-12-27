@@ -7,12 +7,19 @@ from torch import nn
 from src.data import make_loader
 from src.metrics import all_metrics
 
+from src.augment import augment
 
-def train_one_epoch(model, loader, loss_fn, optimizer):
-    """Una pasada por todos los datos de train. Devuelve la pérdida media."""
+
+def train_one_epoch(model, loader, loss_fn, optimizer, aug=None, mean=None, std=None):
+    """Una pasada por todos los datos de train. Devuelve la pérdida media.
+        Si 'aug' no es None, cada batch se transforma al azar (Data Augmentation).
+    """
     model.train()                       # activa dropout
     total_loss = 0.0
     for xb, yb in loader:
+        if aug:
+            pixels = xb * std + mean                     # deshacer la normalización -> píxeles 0-255
+            xb = (augment(pixels, aug) - mean) / std     # transformar y volver a normalizar
         optimizer.zero_grad()
         loss = loss_fn(model(xb), yb)
         loss.backward()
@@ -31,7 +38,8 @@ def predict_proba(model, X):
 
 def fit(model, X_tr, y_tr, X_val, y_val,
         lr=1e-3, weight_decay=0.0, batch_size=32, epochs=200, patience=20,
-        warmup_epochs=0, decay_epoch=None, decay_gamma=0.1):
+        warmup_epochs=0, decay_epoch=None, decay_gamma=0.1,
+        aug=None, mean=None, std=None):
     """Entrena con Adam y CrossEntropyLoss.
 
     Early stopping: nos quedamos con los pesos de la época con menor M2 en
@@ -42,6 +50,9 @@ def fit(model, X_tr, y_tr, X_val, y_val,
     loader = make_loader(X_tr, y_tr, batch_size, shuffle=True)
     loss_fn = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+    
+    if aug:
+        mean, std = torch.tensor(mean), torch.tensor(std)
 
     # Learning rate scheduler (opcional): se puede usar uno, otro o los dos
     schedulers = []
@@ -58,7 +69,7 @@ def fit(model, X_tr, y_tr, X_val, y_val,
     best_epoch = 0
 
     for epoch in range(epochs):
-        train_loss = train_one_epoch(model, loader, loss_fn, optimizer)
+        train_loss = train_one_epoch(model, loader, loss_fn, optimizer, aug, mean, std)
         
         for scheduler in schedulers:   # una vez por época
             scheduler.step()
