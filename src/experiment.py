@@ -2,13 +2,14 @@
 from datetime import datetime
 
 import pandas as pd
-import torch
+import torch 
+from torch import nn
 
 from src.config import MODELS_DIR, RESULTS_DIR, set_seed
-from src.data import load_data, normalization_stats, normalize, train_val_split
+from src.data import load_data, normalization_stats, normalize, train_val_split, make_loader
 from src.metrics import all_metrics
 from src.models import MLP
-from src.train import fit, predict_proba
+from src.train import fit, predict_proba, train_one_epoch
 
 
 def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
@@ -67,3 +68,31 @@ def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
     print(f"[{name}] best epoch {best_epoch} | " +
           " | ".join(f"{k} {v:.3f}" for k, v in val_metrics.items()))
     return model, history, val_metrics
+
+def train_final(name, hidden_sizes, dropout, lr, weight_decay, batch_size, epochs,
+                aug=None, seed=0):
+    """Entrena el modelo final con las 240 imágenes (sin validación), durante un
+    número fijo de épocas, y lo guarda en models/<name>.pt para exportarlo."""
+    set_seed(seed)
+
+    # 1. Datos: todo train, normalizado con la media y la desviación de las 240 imágenes
+    X, y, _ = load_data()
+    mean, std = normalization_stats(X)
+    loader = make_loader(normalize(X, mean, std), y, batch_size, shuffle=True)
+
+    # 2. Modelo y entrenamiento (mismo bucle que fit, pero sin early stopping)
+    model = MLP(hidden_sizes, dropout)
+    loss_fn = nn.CrossEntropyLoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+    mean_t, std_t = torch.tensor(mean), torch.tensor(std)
+    for epoch in range(epochs):
+        train_loss = train_one_epoch(model, loader, loss_fn, optimizer, aug, mean_t, std_t)
+    print(f"[{name}] {epochs} épocas | train_loss final {train_loss:.4f}")
+
+    # 3. Guardar igual que run_experiment, para que export_model lo pueda leer
+    MODELS_DIR.mkdir(exist_ok=True)
+    torch.save({"state_dict": model.state_dict(),
+                "hidden_sizes": hidden_sizes, "dropout": dropout,
+                "mean": mean, "std": std},
+               MODELS_DIR / f"{name}.pt")
+    return model

@@ -8,22 +8,21 @@ Uso (desde la carpeta raíz del proyecto):
     python run_all.py
 """
 from src.config import MODELS_DIR
-from src.experiment import run_experiment
+from src.experiment import train_final
 from src.export import export_model
 
 FINAL_CONFIG = dict(
     name="final",
-    author="final",
-    hidden_sizes=(256,),
-    dropout=0.3,
-    lr=1e-3,
-    weight_decay=0.0,
+    hidden_sizes=(256, 256),
+    dropout=0.5,
+    lr=3e-4,
+    weight_decay=1e-3,
     batch_size=32,
-    epochs=200,
-    patience=20,
+    epochs=140,          # media del best_epoch de las 5 semillas (100, 129, 170, 179, 111)
+    aug=dict(shift=4),
     seed=0,
 )
 
 if __name__ == "__main__":
-    run_experiment(**FINAL_CONFIG)
+    train_final(**FINAL_CONFIG)
     export_model(MODELS_DIR / "final.pt")
