@@ -6,4 +6,4 @@ maria_victoria,1arch_512-256,Arquitectura / LR / regularización (equipo),1,src.
 maria_victoria,1arch_512-256-128,Arquitectura / LR / regularización (equipo),1,src.train_val_split (legacy),legacy: según notebook,1,0,0.925,1.0,0.9475,0.2157,,77.0
 maria_victoria,1arch_512-256-256,Arquitectura / LR / regularización (equipo),1,src.train_val_split (legacy),legacy: según notebook,1,0,0.925,1.0,0.9475,0.2602,,66.0
 maria_victoria,baseline,Baseline,1,src.train_val_split (legacy),legacy: según notebook,1,0,0.95,1.0,0.965,0.1029,,81.0
-maria_victoria_opt_aug_fast,curve_final_cfg,Data augmentation (equipo),1,src.train_val_split,per_pixel_standardization_train_only,1,0,0.975,1.0,0.9825,0.0665,,131.0
+opt_aug_fast,curve_final_cfg,Data augmentation (equipo),1,src.train_val_split,per_pixel_standardization_train_only,1,0,0.975,1.0,0.9825,0.0665,,131.0
