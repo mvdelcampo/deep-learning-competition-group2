@@ -17,6 +17,7 @@ DATA_DIR = ROOT / "data"
 RESULTS_DIR = ROOT / "results"
 FIGURES_DIR = RESULTS_DIR / "figures"
 MODELS_DIR = ROOT / "models"
+CHECKPOINT2_CSV = RESULTS_DIR / "results_checkpoint2.csv"   # resultados de todos los notebooks del checkpoint 2
 
 
 def set_seed(seed):
