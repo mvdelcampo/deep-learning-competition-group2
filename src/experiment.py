@@ -1,25 +1,29 @@
-"""Lanzar un experimento completo y apuntarlo en results/results_<author>.csv."""
+"""Lanzar un experimento completo y apuntarlo en un CSV de resultados.
+
+Checkpoint 1: results/results_<author>.csv (pasando author=...).
+Checkpoint 2: results/results_checkpoint2.csv (con run_seeds, sin author)."""
 from datetime import datetime
 
 import pandas as pd
 import torch 
 from torch import nn
 
-from src.config import MODELS_DIR, RESULTS_DIR, set_seed
+from src.config import CHECKPOINT2_CSV, MODELS_DIR, RESULTS_DIR, set_seed
 from src.data import load_data, normalization_stats, normalize, train_val_split, make_loader
 from src.metrics import all_metrics
 from src.models import MLP
 from src.train import fit, predict_proba, train_one_epoch
 
 
-def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
+def run_experiment(name, author=None, hidden_sizes=(256,), dropout=0.3,
                    lr=1e-3, weight_decay=0.0, batch_size=32,
                    epochs=200, patience=20, val_per_class=1, seed=0,
                    warmup_epochs=0, decay_epoch=None, decay_gamma=0.1,
-                   aug=None):
+                   aug=None, csv_path=None):
     """Entrena un MLP con esta configuración y guarda:
       - los pesos en models/<name>.pt
-      - una fila con la configuración y las métricas en results/results_<author>.csv
+      - una fila con la configuración y las métricas en `csv_path`
+        (si no se indica: results/results_<author>.csv)
     Devuelve (model, history, val_metrics).
     """
     set_seed(seed)
@@ -58,7 +62,10 @@ def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
             "aug": str(aug),
            **{f"val_{k}": round(v, 4) for k, v in val_metrics.items()}}
     RESULTS_DIR.mkdir(exist_ok=True)
-    csv_path = RESULTS_DIR / f"results_{author}.csv"
+    if csv_path is None:
+        if author is None:
+            raise ValueError("Indica author=... o csv_path=...")
+        csv_path = RESULTS_DIR / f"results_{author}.csv"
 
     new_row = pd.DataFrame([row])
     if csv_path.exists():      # leer lo anterior y juntar: así se admiten columnas nuevas
@@ -68,6 +75,13 @@ def run_experiment(name, author, hidden_sizes=(256,), dropout=0.3,
     print(f"[{name}] best epoch {best_epoch} | " +
           " | ".join(f"{k} {v:.3f}" for k, v in val_metrics.items()))
     return model, history, val_metrics
+
+def run_seeds(name, seeds, **config):
+    """Checkpoint 2: lanza run_experiment con la misma configuración para cada semilla.
+    Cada ejecución se guarda como "<name>_s<semilla>" en results/results_checkpoint2.csv."""
+    for seed in seeds:
+        run_experiment(name=f"{name}_s{seed}", seed=seed, csv_path=CHECKPOINT2_CSV, **config)
+
 
 def train_final(name, hidden_sizes, dropout, lr, weight_decay, batch_size, epochs,
                 aug=None, seed=0):
