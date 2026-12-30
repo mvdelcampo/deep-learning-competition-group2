@@ -42,5 +42,5 @@ pip install -r requirements.txt
 ## Ramas
 
 - `main`: solo código que funciona y todos usamos.
-- `exp/<nombre>-<idea>`: una rama por persona y por idea (ej. `exp/ana-dropout`).
+- `exp/<nombre>`: una rama por persona.
 - Lo que mejora se lleva a `main` con un Pull Request que revisa otro compañero.
