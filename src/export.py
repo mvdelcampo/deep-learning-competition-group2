@@ -23,7 +23,8 @@ def export_model(checkpoint_path):
     # 1. Reconstruir la red con la misma arquitectura y cargar los pesos
     ckpt = torch.load(checkpoint_path, weights_only=False)
     model = MLP(ckpt["hidden_sizes"], ckpt["dropout"],
-            norm=ckpt.get("norm"), input_norm=ckpt.get("input_norm", False))
+            norm=ckpt.get("norm"), input_norm=ckpt.get("input_norm", False),
+            residual=ckpt.get("residual", False))
     model.load_state_dict(ckpt["state_dict"])
 
     # 2. Envolverla con la normalización + softmax y exportar
