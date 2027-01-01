@@ -19,7 +19,7 @@ def run_experiment(name, author=None, hidden_sizes=(256,), dropout=0.3,
                    lr=1e-3, weight_decay=0.0, batch_size=32,
                    epochs=200, patience=20, val_per_class=1, seed=0,
                    warmup_epochs=0, decay_epoch=None, decay_gamma=0.1,
-                   aug=None, csv_path=None):
+                   aug=None, csv_path=None, norm=None, input_norm=False):
     """Entrena un MLP con esta configuración y guarda:
       - los pesos en models/<name>.pt
       - una fila con la configuración y las métricas en `csv_path`
@@ -35,7 +35,7 @@ def run_experiment(name, author=None, hidden_sizes=(256,), dropout=0.3,
     X_tr, X_val = normalize(X_tr, mean, std), normalize(X_val, mean, std)
 
     # 2. Modelo y entrenamiento
-    model = MLP(hidden_sizes, dropout)
+    model = MLP(hidden_sizes, dropout, norm=norm, input_norm=input_norm)
     history, best_epoch = fit(model, X_tr, y_tr, X_val, y_val,
                               lr=lr, weight_decay=weight_decay, batch_size=batch_size,
                               epochs=epochs, patience=patience,
@@ -50,7 +50,8 @@ def run_experiment(name, author=None, hidden_sizes=(256,), dropout=0.3,
     MODELS_DIR.mkdir(exist_ok=True)
     torch.save({"state_dict": model.state_dict(),
                 "hidden_sizes": hidden_sizes, "dropout": dropout,
-                "mean": mean, "std": std},
+                "mean": mean, "std": std, 
+                "norm": norm, "input_norm": input_norm},
                MODELS_DIR / f"{name}.pt")
 
     # 5. Apuntar el experimento en el CSV de esta persona
@@ -60,6 +61,7 @@ def run_experiment(name, author=None, hidden_sizes=(256,), dropout=0.3,
            "val_per_class": val_per_class, "seed": seed, "best_epoch": best_epoch,
             "warmup_epochs": warmup_epochs, "decay_epoch": decay_epoch, "decay_gamma": decay_gamma,
             "aug": str(aug),
+            "norm": norm, "input_norm": input_norm,
            **{f"val_{k}": round(v, 4) for k, v in val_metrics.items()}}
     RESULTS_DIR.mkdir(exist_ok=True)
     if csv_path is None:
@@ -84,7 +86,7 @@ def run_seeds(name, seeds, **config):
 
 
 def train_final(name, hidden_sizes, dropout, lr, weight_decay, batch_size, epochs,
-                aug=None, seed=0):
+                aug=None, seed=0, norm=None, input_norm=False):
     """Entrena el modelo final con las 240 imágenes (sin validación), durante un
     número fijo de épocas, y lo guarda en models/<name>.pt para exportarlo."""
     set_seed(seed)
@@ -95,7 +97,7 @@ def train_final(name, hidden_sizes, dropout, lr, weight_decay, batch_size, epoch
     loader = make_loader(normalize(X, mean, std), y, batch_size, shuffle=True)
 
     # 2. Modelo y entrenamiento (mismo bucle que fit, pero sin early stopping)
-    model = MLP(hidden_sizes, dropout)
+    model = MLP(hidden_sizes, dropout, norm=norm, input_norm=input_norm)
     loss_fn = nn.CrossEntropyLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
     mean_t, std_t = torch.tensor(mean), torch.tensor(std)
@@ -107,6 +109,7 @@ def train_final(name, hidden_sizes, dropout, lr, weight_decay, batch_size, epoch
     MODELS_DIR.mkdir(exist_ok=True)
     torch.save({"state_dict": model.state_dict(),
                 "hidden_sizes": hidden_sizes, "dropout": dropout,
-                "mean": mean, "std": std},
+                "mean": mean, "std": std,
+                "norm": norm, "input_norm": input_norm},
                MODELS_DIR / f"{name}.pt")
     return model
