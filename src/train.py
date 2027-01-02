@@ -10,21 +10,51 @@ from src.metrics import all_metrics
 from src.augment import augment
 
 
-def train_one_epoch(model, loader, loss_fn, optimizer, aug=None, mean=None, std=None):
-    """Una pasada por todos los datos de train. Devuelve la pérdida media.
-        Si 'aug' no es None, cada batch se transforma al azar (Data Augmentation).
-    """
-    model.train()                       # activa dropout
+def train_one_epoch(model, loader, loss_fn, optimizer,
+                    aug=None, mean=None, std=None):
+    """Entrena el modelo durante una época y devuelve la pérdida media."""
+
+    model.train()
     total_loss = 0.0
+
     for xb, yb in loader:
+        ya, yb_mix, lam = yb, yb, 1.0
+
+        # Data augmentation
         if aug:
-            pixels = xb * std + mean                     # deshacer la normalización -> píxeles 0-255
-            xb = (augment(pixels, aug) - mean) / std     # transformar y volver a normalizar
+            # Deshacer la normalización
+            pixels = xb * std + mean
+
+            # Aplicar las transformaciones
+            pixels, ya, yb_mix, lam = augment(pixels, aug, yb)
+
+            # Volver a normalizar
+            xb = (pixels - mean) / std
+
+        # Reiniciar gradientes
         optimizer.zero_grad()
-        loss = loss_fn(model(xb), yb)
+
+        # Forward pass
+        logits = model(xb)
+
+        # Calcular la pérdida
+        if lam == 1.0:
+            loss = loss_fn(logits, ya)
+        else:
+            loss = (
+                lam * loss_fn(logits, ya)
+                + (1 - lam) * loss_fn(logits, yb_mix)
+            )
+
+        # Backpropagation
         loss.backward()
+
+        # Actualizar parámetros
         optimizer.step()
+
+        # Acumular pérdida
         total_loss += loss.item() * len(xb)
+
     return total_loss / len(loader.dataset)
 
 

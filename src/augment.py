@@ -4,10 +4,20 @@ Se aplican SOLO al entrenar, sobre los píxeles originales (0-255), antes de nor
 Cada vez que una imagen pasa por aquí sale un poco distinta, así la red ve más variedad.
 
 Uso:
-    AUG = dict(shift=4, rotate=8, zoom=0.08, flip=0.5, brightness=20, contrast=0.2, noise=5)
+    AUG = dict(shift=4, rotate=8, zoom=0.08, flip=0.5, brightness=20,
+               contrast=0.2, noise=5, cutout=10, crop=4)
     xb = augment(xb, AUG)
 
+    # CutMix necesita las etiquetas y la proporción real de cada imagen:
+    AUG = dict(cutmix=1.0)
+    xb, ya, yb_mix, lam = augment(xb, AUG, yb)
+    # Después de normalizar xb y calcular logits = model(xb):
+    # loss = lam * loss_fn(logits, ya) + (1 - lam) * loss_fn(logits, yb_mix)
+
 Cualquier clave que no pongas (o que valga 0) no se aplica.
+cutout: lado del cuadrado eliminado (en píxeles).
+crop: número de píxeles que se reduce en cada dimensión antes de redimensionar.
+cutmix: parámetro alpha de la distribución Beta(alpha, alpha).
 """
 import math
 
@@ -26,7 +36,8 @@ def random_uniform(n, max_value):
 
 
 # ---------------------------------------------------------------------------
-# Transformaciones. Todas reciben y devuelven imágenes de forma (B, 1, 80, 70).
+# Transformaciones. Las imágenes tienen forma (B, 1, 80, 70).
+# CutMix devuelve además las etiquetas y la proporción de mezcla.
 # ---------------------------------------------------------------------------
 def random_flip(images, prob):
     """Voltea horizontalmente (espejo) cada imagen con probabilidad `prob`.
@@ -93,11 +104,108 @@ def random_noise(images, std):
     return images + torch.randn_like(images) * std
 
 
+def random_cutout(images, size):
+    """Oculta un cuadrado de size x size píxeles en cada imagen.
+
+    La posición cambia al azar y se rellena con 0 (negro).
+    No modifica las etiquetas ni las dimensiones originales.
+    """
+    n, _, h, w = images.shape
+    if int(size) != size or not 0 <= size <= min(h, w):
+        raise ValueError("cutout debe ser un entero entre 0 y min(alto, ancho).")
+    size = int(size)
+    if size == 0:
+        return images
+
+    # Se elige una esquina superior izquierda distinta para cada imagen.
+    tops = torch.randint(0, h - size + 1, (n,)).tolist()
+    lefts = torch.randint(0, w - size + 1, (n,)).tolist()
+
+    result = images.clone()
+    for i, (top, left) in enumerate(zip(tops, lefts)):
+        result[i, :, top:top + size, left:left + size] = 0
+
+    return result
+
+
+def random_crop(images, pixels):
+    """Recorta cada imagen al azar y vuelve al tamaño original.
+
+    pixels: reducción del alto y del ancho del recorte,
+    ej. 4 -> recorte de 76 x 66 y resize a 80 x 70.
+    """
+    n, _, h, w = images.shape
+    if int(pixels) != pixels or not 0 <= pixels < min(h, w):
+        raise ValueError("crop debe ser un entero entre 0 y min(alto, ancho) - 1.")
+    pixels = int(pixels)
+    if pixels == 0 or n == 0:
+        return images
+
+    crop_h = h - pixels
+    crop_w = w - pixels
+    tops = torch.randint(0, pixels + 1, (n,)).tolist()
+    lefts = torch.randint(0, pixels + 1, (n,)).tolist()
+
+    # Todos los recortes tienen las mismas dimensiones; se redimensionan juntos.
+    cropped = torch.stack([
+        images[i, :, top:top + crop_h, left:left + crop_w]
+        for i, (top, left) in enumerate(zip(tops, lefts))
+    ])
+    return F.interpolate(cropped, size=(h, w), mode="bilinear",
+                         align_corners=False)
+
+
+def random_cutmix(images, labels, alpha=1.0):
+    """Sustituye una región rectangular por la de otra imagen del batch.
+
+    alpha: parámetro de la distribución Beta(alpha, alpha).
+    Devuelve imágenes mezcladas, etiquetas originales, etiquetas de las
+    imágenes donantes y lam (fracción de píxeles de la imagen original).
+    """
+    n, _, h, w = images.shape
+    if not math.isfinite(alpha) or alpha < 0:
+        raise ValueError("cutmix debe ser un alpha finito y no negativo.")
+    if labels is None or len(labels) != n:
+        raise ValueError("CutMix requiere una etiqueta por imagen.")
+    if alpha == 0 or n < 2:
+        return images, labels, labels, 1.0
+
+    # Elegimos la proporción inicial y permutamos las imágenes del batch.
+    lam = torch.distributions.Beta(float(alpha), float(alpha)).sample().item()
+    perm = torch.randperm(n, device=images.device)
+    ratio = math.sqrt(1 - lam)
+
+    cut_h = int(h * ratio)
+    cut_w = int(w * ratio)
+    cy = torch.randint(0, h, (1,)).item()
+    cx = torch.randint(0, w, (1,)).item()
+
+    # Recortamos las coordenadas para no salir de la imagen.
+    y1 = max(0, cy - cut_h // 2)
+    y2 = min(h, cy + (cut_h - cut_h // 2))
+    x1 = max(0, cx - cut_w // 2)
+    x2 = min(w, cx + (cut_w - cut_w // 2))
+
+    mixed = images.clone()
+    mixed[:, :, y1:y2, x1:x2] = images[perm, :, y1:y2, x1:x2]
+
+    # Recalculamos lam según el área que realmente se ha sustituido.
+    lam = 1.0 - (y2 - y1) * (x2 - x1) / (h * w)
+    return mixed, labels, labels[perm.to(labels.device)], lam
+
+
 # ---------------------------------------------------------------------------
 # Función principal: la que se llama desde train.py
 # ---------------------------------------------------------------------------
-def augment(xb, aug):
-    """xb: tensor (B, 5600) con píxeles originales. Devuelve otro (B, 5600) transformado."""
+def augment(xb, aug, yb=None):
+    """xb: tensor (B, 5600) con píxeles originales.
+
+    Sin yb devuelve solo las imágenes transformadas (B, 5600), como antes.
+    Con yb devuelve (xb, ya, yb_mix, lam), incluso si CutMix está desactivado.
+    Para activar CutMix es obligatorio pasar las etiquetas del batch.
+    """
+    if aug.get("cutmix", 0) and yb is None:
+        raise ValueError("Para usar CutMix llama a augment(xb, aug, yb).")
     images = xb.view(-1, 1, IMG_HEIGHT, IMG_WIDTH)        # vectores -> imágenes
 
     if aug.get("flip", 0):
@@ -114,8 +222,22 @@ def augment(xb, aug):
     if aug.get("noise", 0):
         images = random_noise(images, aug["noise"])
 
+    if aug.get("crop", 0):
+        images = random_crop(images, aug["crop"])
+
+    if aug.get("cutout", 0):
+        images = random_cutout(images, aug["cutout"])
+
+    # CutMix se aplica al final, porque combina imágenes y etiquetas.
+    ya, yb_mix, lam = yb, yb, 1.0
+    if aug.get("cutmix", 0):
+        images, ya, yb_mix, lam = random_cutmix(images, yb, aug["cutmix"])
+
     # El brillo y el ruido pueden sacar píxeles fuera de 0-255: los recortamos,
     # porque las imágenes reales (las de test) siempre están en ese rango.
     images = images.clamp(0, 255)
 
-    return images.reshape(len(xb), -1)                    # imágenes -> vectores
+    xb = images.reshape(len(xb), IMG_HEIGHT * IMG_WIDTH)  # imágenes -> vectores
+    if yb is None:
+        return xb
+    return xb, ya, yb_mix, lam
